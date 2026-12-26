@@ -6,9 +6,6 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: release/android/app/src/main/res
       - name: Descargar
         run: |
           gh release download v5.3.0-android.20261130 -R simfeo/blender -p blender-5.3.0-android.apk
@@ -17,8 +14,13 @@ jobs:
         run: |
           java -jar apktool_2.11.1.jar d -s blender-5.3.0-android.apk -o app
           sed -i 's|<string name="app_name">[^<]*<|<string name="app_name">Nova3D<|' app/res/values*/strings.xml
-          for n in foreground monochrome; do
-            find app/res -name ic_launcher_$n.xml -exec cp release/android/app/src/main/res/drawable/ic_launcher_$n.xml {} \;
+          mkdir -p app/res/drawable
+          echo '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#FFFFFF" android:pathData="M36,36h9l18,22V36h9v36h-9L45,50v22h-9z"/></vector>' > app/res/drawable/nova_fg.xml
+          echo '<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#3B2FA0"/></shape>' > app/res/drawable/nova_bg.xml
+          ICON='<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/nova_bg"/><foreground android:drawable="@drawable/nova_fg"/><monochrome android:drawable="@drawable/nova_fg"/></adaptive-icon>'
+          for d in app/res/mipmap-anydpi*; do
+            echo "$ICON" > $d/ic_launcher.xml
+            echo "$ICON" > $d/ic_launcher_round.xml
           done
           java -jar apktool_2.11.1.jar b app -o sin_firma.apk
       - name: Firmar
@@ -29,5 +31,7 @@ jobs:
           $BT/apksigner sign --ks k.jks --ks-pass pass:nova3d123 --out Nova3D.apk alineado.apk
       - uses: actions/upload-artifact@v4
         with:
+          name: Nova3D
+          path: Nova3D.apk
           name: Nova3D
           path: Nova3D.apk
