@@ -29,6 +29,8 @@ jobs:
           test -n "$S" || { find app/assets | head -40; exit 1; }
           curl -fL https://raw.githubusercontent.com/jose67company-design/blender/android/nova3d_conectar.py -o "$S/nova3d_conectar.py"
           printf '\ndef register():\n    pass\n\ndef unregister():\n    pass\n' >> "$S/nova3d_conectar.py"
+          test -f "$S/bl_ui/space_topbar.py"
+          printf '\nimport bpy\ndef _nova():\n    import nova3d_conectar\nbpy.app.timers.register(_nova, first_interval=1.0, persistent=True)\n' >> "$S/bl_ui/space_topbar.py"
           echo "CARPETA: $S"; ls "$S"; find app/assets -maxdepth 3 | head -30
           java -jar apktool_2.11.1.jar b app -o sin_firma.apk
       - name: Firmar
@@ -41,4 +43,3 @@ jobs:
         with:
           name: Nova3D
           path: Nova3D.apk
-
