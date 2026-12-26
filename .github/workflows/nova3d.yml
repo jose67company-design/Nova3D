@@ -1,4 +1,4 @@
-name: Nova3D APK
+name: Nova3D
 on: workflow_dispatch
 jobs:
   apk:
