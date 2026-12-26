@@ -10,7 +10,7 @@ jobs:
         run: |
           gh release download v5.3.0-android.20261130 -R simfeo/blender -p blender-5.3.0-android.apk
           gh release download v2.11.1 -R iBotPeaches/Apktool -p apktool_2.11.1.jar
-      - name: Cambiar nombre e icono
+      - name: Cambiar nombre, icono y MCP
         run: |
           java -jar apktool_2.11.1.jar d -s blender-5.3.0-android.apk -o app
           sed -i 's|<string name="app_name">[^<]*<|<string name="app_name">Nova3D<|' app/res/values*/strings.xml
@@ -22,6 +22,10 @@ jobs:
             echo "$ICON" > $d/ic_launcher.xml
             echo "$ICON" > $d/ic_launcher_round.xml
           done
+          S=$(find app/assets -type d -path '*/scripts/startup' | head -1)
+          test -n "$S" || { find app/assets | head -40; exit 1; }
+          curl -fL https://raw.githubusercontent.com/jose67company-design/blender/android/nova3d_conectar.py -o "$S/nova3d_conectar.py"
+          printf '\ndef register():\n    pass\n\ndef unregister():\n    pass\n' >> "$S/nova3d_conectar.py"
           java -jar apktool_2.11.1.jar b app -o sin_firma.apk
       - name: Firmar
         run: |
@@ -31,7 +35,5 @@ jobs:
           $BT/apksigner sign --ks k.jks --ks-pass pass:nova3d123 --out Nova3D.apk alineado.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Nova3D
-          path: Nova3D.apk
           name: Nova3D
           path: Nova3D.apk
