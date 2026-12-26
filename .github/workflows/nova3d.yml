@@ -1,0 +1,33 @@
+name: Nova3D APK
+on: workflow_dispatch
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: release/android/app/src/main/res
+      - name: Descargar
+        run: |
+          gh release download v5.3.0-android.20261130 -R simfeo/blender -p blender-5.3.0-android.apk
+          gh release download v2.11.1 -R iBotPeaches/Apktool -p apktool_2.11.1.jar
+      - name: Cambiar nombre e icono
+        run: |
+          java -jar apktool_2.11.1.jar d -s blender-5.3.0-android.apk -o app
+          sed -i 's|<string name="app_name">[^<]*<|<string name="app_name">Nova3D<|' app/res/values*/strings.xml
+          for n in foreground monochrome; do
+            find app/res -name ic_launcher_$n.xml -exec cp release/android/app/src/main/res/drawable/ic_launcher_$n.xml {} \;
+          done
+          java -jar apktool_2.11.1.jar b app -o sin_firma.apk
+      - name: Firmar
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/zipalign -P 16 -f 4 sin_firma.apk alineado.apk
+          keytool -genkeypair -keystore k.jks -storepass nova3d123 -keypass nova3d123 -alias n -keyalg RSA -validity 10000 -dname CN=Nova3D
+          $BT/apksigner sign --ks k.jks --ks-pass pass:nova3d123 --out Nova3D.apk alineado.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nova3D
+          path: Nova3D.apk
