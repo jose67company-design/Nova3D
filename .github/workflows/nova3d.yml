@@ -1,4 +1,4 @@
-name: Nova3D
+name: Nova3D APK
 on: workflow_dispatch
 jobs:
   apk:
@@ -32,13 +32,17 @@ jobs:
           test -f "$S/bl_ui/space_topbar.py"
           printf '\nimport bpy\ndef _nova():\n    import nova3d_conectar\nbpy.app.timers.register(_nova, first_interval=1.0, persistent=True)\n' >> "$S/bl_ui/space_topbar.py"
           echo "CARPETA: $S"; ls "$S"; find app/assets -maxdepth 3 | head -30
+          grep -q "nova3d.volar" "$S/nova3d_conectar.py" || { echo "SUBISTE EL ARCHIVO VIEJO nova3d_conectar.py"; exit 1; }
+          sed -i -E "s/versionCode: .*/versionCode: $((1000000 + GITHUB_RUN_NUMBER))/; s/versionName: .*/versionName: 5.3.0-nova$GITHUB_RUN_NUMBER/" app/apktool.yml
           java -jar apktool_2.11.1.jar b app -o sin_firma.apk
       - name: Firmar
+        env:
+          NOVA3D_KEY: ${{ secrets.NOVA3D_KEY }}
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
           $BT/zipalign -P 16 -f 4 sin_firma.apk alineado.apk
-          keytool -genkeypair -keystore k.jks -storepass nova3d123 -keypass nova3d123 -alias n -keyalg RSA -validity 10000 -dname CN=Nova3D
-          $BT/apksigner sign --ks k.jks --ks-pass pass:nova3d123 --out Nova3D.apk alineado.apk
+          echo "$NOVA3D_KEY" | base64 -d > k.p12
+          $BT/apksigner sign --ks k.p12 --ks-type pkcs12 --ks-key-alias n --ks-pass pass:nova3d123 --out Nova3D.apk alineado.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Nova3D
