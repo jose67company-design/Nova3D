@@ -38,6 +38,7 @@ def escuchar(clave, parar):
     while not parar.is_set():
         try:
             pedir("/")
+            estado["texto"] = "Conectado"
             orden = pedir("/poll/" + clave)
             estado["texto"] = "Conectado"
             if orden and not parar.is_set():
@@ -160,19 +161,29 @@ class N3D_OT_mcp(bpy.types.Operator):
     def draw(self, context):
         col = self.layout.column()
         clave = leer_clave()
-        col.label(text="URL:")
-        col.label(text=SERVIDOR + "/mcp/")
-        col.label(text=clave)
-        col.operator("nova3d.url_claude", text="Copiar URL").solo_clave = False
+        oculta = clave[:6] + "\u2022" * 12
+
+        col.label(text="URL")
+        col.box().label(text=SERVIDOR.replace("https://", "") + "/mcp/" + clave[:6] + "...")
+        fila = col.row()
+        fila.operator("nova3d.url_claude", text="COPY").solo_clave = False
+        fila.operator("nova3d.nueva_clave", text="NEW URL")
+
         col.separator()
-        col.label(text="Clave: " + clave)
-        col.operator("nova3d.url_claude", text="Copiar clave").solo_clave = True
-        col.operator("nova3d.nueva_clave")
+        col.label(text="Clave")
+        col.box().label(text=oculta)
+        fila = col.row()
+        fila.operator("nova3d.url_claude", text="COPY").solo_clave = True
+        fila.operator("nova3d.nueva_clave", text="NEW URL")
+
         col.separator()
         col.prop(context.preferences.system, "use_online_access", text="Permitir internet")
-        col.operator("nova3d.conectar", depress=estado["parar"] is not None)
-        col.label(text=estado["texto"][:60])
-        col.label(text="Privado: no compartas capturas de esto")
+        encendido = estado["parar"] is not None
+        col.operator("nova3d.conectar",
+                     text="Desconectar" if encendido else "Conectar")
+        conectado = encendido and estado["texto"] == "Conectado"
+        col.label(text=estado["texto"][:60] if encendido else "No conectado",
+                  icon="CHECKMARK" if conectado else "X")
 
 
 def boton(self, context):
