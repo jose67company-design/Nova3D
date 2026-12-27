@@ -133,3 +133,79 @@ bpy.types.WindowManager.n3d_clave = bpy.props.StringProperty(
 for clase in (N3D_OT_conectar, N3D_OT_url, N3D_OT_mcp):
     bpy.utils.register_class(clase)
 bpy.types.TOPBAR_HT_upper_bar.append(boton)
+
+
+# --- Controles Nova3D: clic derecho + WASD ---
+from mathutils import Euler, Vector
+
+DIRECCIONES = {"W": (0, 0, -1), "S": (0, 0, 1), "A": (-1, 0, 0),
+               "D": (1, 0, 0), "E": (0, 1, 0), "Q": (0, -1, 0)}
+
+
+class N3D_OT_volar(bpy.types.Operator):
+    bl_idname = "nova3d.volar"
+    bl_label = "Volar con WASD"
+
+    def invoke(self, context, event):
+        if not context.region_data or context.region.type != "WINDOW":
+            return {"PASS_THROUGH"}
+        self.teclas = set()
+        self.usado = False
+        self.recorrido = 0
+        wm = context.window_manager
+        self.reloj = wm.event_timer_add(1 / 60, window=context.window)
+        wm.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        vista = context.region_data
+        if event.type in {"RIGHTMOUSE", "ESC", "WINDOW_DEACTIVATE"} and (
+                event.value != "PRESS" or event.type != "RIGHTMOUSE"):
+            context.window_manager.event_timer_remove(self.reloj)
+            if not self.usado and event.type == "RIGHTMOUSE":
+                menu = {"OBJECT": "VIEW3D_MT_object_context_menu",
+                        "EDIT_MESH": "VIEW3D_MT_edit_mesh_context_menu"}.get(context.mode)
+                if menu:
+                    bpy.ops.wm.call_menu(name=menu)
+            return {"FINISHED"}
+        if event.type in DIRECCIONES:
+            if event.value == "PRESS":
+                self.teclas.add(event.type)
+                self.empezar(vista)
+            elif event.value == "RELEASE":
+                self.teclas.discard(event.type)
+        elif event.type == "MOUSEMOVE":
+            dx = event.mouse_x - event.mouse_prev_x
+            dy = event.mouse_y - event.mouse_prev_y
+            self.recorrido += abs(dx) + abs(dy)
+            if self.recorrido > 10:
+                self.empezar(vista)
+                ojo = vista.view_location + vista.view_rotation @ Vector(
+                    (0, 0, vista.view_distance))
+                giro = vista.view_rotation.to_euler()
+                giro = Euler((max(0.01, min(3.13, giro.x + dy * 0.004)), 0,
+                              giro.z - dx * 0.004))
+                vista.view_rotation = giro.to_quaternion()
+                vista.view_location = ojo - vista.view_rotation @ Vector(
+                    (0, 0, vista.view_distance))
+        elif event.type == "TIMER" and self.teclas:
+            paso = Vector((0, 0, 0))
+            for t in self.teclas:
+                paso += Vector(DIRECCIONES[t])
+            rapidez = max(vista.view_distance, 2) * (0.03 if event.shift else 0.012)
+            vista.view_location += vista.view_rotation @ paso * rapidez
+        context.area.tag_redraw()
+        return {"RUNNING_MODAL"}
+
+    def empezar(self, vista):
+        self.usado = True
+        if vista.view_perspective != "PERSP":
+            vista.view_perspective = "PERSP"
+
+
+bpy.utils.register_class(N3D_OT_volar)
+atajos = bpy.context.window_manager.keyconfigs.addon
+if atajos:
+    for nombre in ("Object Mode", "Mesh"):
+        km = atajos.keymaps.new(name=nombre, space_type="EMPTY")
+        km.keymap_items.new("nova3d.volar", "RIGHTMOUSE", "PRESS")
