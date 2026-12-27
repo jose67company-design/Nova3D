@@ -2,17 +2,31 @@
 import json
 import os
 import queue
-import secrets
+import re
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-CLAVE = os.environ.get("NOVA3D_TOKEN", "")
-if len(CLAVE) < 16:
-    raise SystemExit("Falta NOVA3D_TOKEN (minimo 16 caracteres)")
+FORMATO = re.compile(r"^/(mcp|poll|result)/([A-Za-z0-9_-]{32,64})$")
+MAXIMO = 100
+usuarios = {}  # clave -> {"cola", "visto"}
+pendientes = {}  # (clave, id) -> (evento, resultado)
+candado = threading.Lock()
 
-ordenes = queue.Queue()
-pendientes = {}  # id -> (evento, resultado)
+
+def usuario(clave):
+    with candado:
+        ahora = time.time()
+        for k in [k for k, u in usuarios.items() if ahora - u["visto"] > 120]:
+            del usuarios[k]
+        if clave not in usuarios:
+            if len(usuarios) >= MAXIMO:
+                return None
+            usuarios[clave] = {"cola": queue.Queue(), "visto": ahora}
+        usuarios[clave]["visto"] = ahora
+        return usuarios[clave]
+
 
 HERRAMIENTAS = [
     {"name": "ver_escena",
@@ -26,19 +40,22 @@ HERRAMIENTAS = [
 ]
 
 
-def pedir_a_nova3d(nombre, args):
+def pedir_a_nova3d(clave, nombre, args):
+    persona = usuarios.get(clave)
+    if not persona or time.time() - persona["visto"] > 90:
+        return {"texto": "Nova3D no conectado. Abre MCP Panel y conecta.",
+                "error": True}
     numero = uuid.uuid4().hex
     evento, resultado = threading.Event(), {}
-    pendientes[numero] = (evento, resultado)
-    ordenes.put({"id": numero, "nombre": nombre, "args": args})
+    pendientes[(clave, numero)] = (evento, resultado)
+    persona["cola"].put({"id": numero, "nombre": nombre, "args": args})
     if not evento.wait(60):
-        resultado.update(texto="Nova3D no responde. Abre la app y conecta.",
-                         error=True)
-    pendientes.pop(numero, None)
+        resultado.update(texto="Nova3D no responde.", error=True)
+    pendientes.pop((clave, numero), None)
     return resultado
 
 
-def responder(mensaje):
+def responder(clave, mensaje):
     metodo = mensaje.get("method")
     params = mensaje.get("params") or {}
     base = {"jsonrpc": "2.0", "id": mensaje.get("id")}
@@ -52,7 +69,7 @@ def responder(mensaje):
     elif metodo == "tools/list":
         base["result"] = {"tools": HERRAMIENTAS}
     elif metodo == "tools/call":
-        r = pedir_a_nova3d(params.get("name", ""), params.get("arguments") or {})
+        r = pedir_a_nova3d(clave, params.get("name", ""), params.get("arguments") or {})
         base["result"] = {
             "content": [{"type": "text", "text": r.get("texto", "")}],
             "isError": r.get("error", False)}
@@ -70,10 +87,6 @@ class Manejador(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(cuerpo)
 
-    def es(self, ruta):
-        return secrets.compare_digest(self.path.encode(),
-                                      ("/%s/%s" % (ruta, CLAVE)).encode())
-
     def leer(self):
         largo = int(self.headers.get("Content-Length", 0))
         if largo > 1_000_000:
@@ -83,24 +96,30 @@ class Manejador(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             return self.enviar(200, {"ok": True})
-        if self.es("poll"):
-            try:
-                return self.enviar(200, ordenes.get(timeout=25))
-            except queue.Empty:
-                return self.enviar(204)
-        self.enviar(405 if self.es("mcp") else 404)
+        m = FORMATO.match(self.path)
+        if not m or m[1] != "poll":
+            return self.enviar(405 if m and m[1] == "mcp" else 404)
+        persona = usuario(m[2])
+        if not persona:
+            return self.enviar(503)
+        try:
+            self.enviar(200, persona["cola"].get(timeout=25))
+        except queue.Empty:
+            self.enviar(204)
 
     def do_POST(self):
+        m = FORMATO.match(self.path)
         try:
-            if self.es("mcp"):
+            if m and m[1] == "mcp":
                 mensaje = self.leer()
                 if "id" not in mensaje:
                     return self.enviar(202)
-                return self.enviar(200, responder(mensaje))
-            if self.es("result"):
+                return self.enviar(200, responder(m[2], mensaje))
+            if m and m[1] == "result":
                 datos = self.leer()
-                if datos.get("id") in pendientes:
-                    evento, resultado = pendientes[datos["id"]]
+                espera = pendientes.get((m[2], datos.get("id")))
+                if espera:
+                    evento, resultado = espera
                     resultado.update(texto=datos.get("texto", ""),
                                      error=datos.get("error", False))
                     evento.set()

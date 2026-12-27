@@ -2,7 +2,9 @@
 import contextlib
 import io
 import json
+import os
 import queue
+import secrets
 import ssl
 import threading
 import time
@@ -74,34 +76,74 @@ def procesar():
     return 0.3 if estado["parar"] else None
 
 
+def archivo_clave():
+    return os.path.join(bpy.utils.user_resource("CONFIG", create=True), "nova3d_clave.txt")
+
+
+def leer_clave(nueva=False):
+    if not nueva:
+        if estado.get("clave"):
+            return estado["clave"]
+        try:
+            with open(archivo_clave()) as f:
+                clave = f.read().strip()
+            if len(clave) >= 32:
+                estado["clave"] = clave
+                return clave
+        except OSError:
+            pass
+    estado["clave"] = secrets.token_urlsafe(24)
+    with open(archivo_clave(), "w") as f:
+        f.write(estado["clave"])
+    return estado["clave"]
+
+
+def desconectar():
+    if estado["parar"]:
+        estado["parar"].set()
+    estado.update(parar=None, texto="Desconectado")
+
+
 class N3D_OT_conectar(bpy.types.Operator):
     bl_idname = "nova3d.conectar"
     bl_label = "Conectar / desconectar"
 
     def execute(self, context):
         if estado["parar"]:
-            estado["parar"].set()
-            estado.update(parar=None, texto="Desconectado")
+            desconectar()
             return {"FINISHED"}
-        clave = context.window_manager.n3d_clave.strip()
-        if not bpy.app.online_access or len(clave) < 16:
-            self.report({"ERROR"}, "Activa Online Access y escribe tu clave")
+        if not bpy.app.online_access:
+            self.report({"ERROR"}, "Marca primero Permitir internet")
             return {"CANCELLED"}
         estado["parar"] = threading.Event()
-        threading.Thread(target=escuchar, args=(clave, estado["parar"]),
+        threading.Thread(target=escuchar, args=(leer_clave(), estado["parar"]),
                          daemon=True).start()
-        bpy.app.timers.register(procesar, persistent=True)
+        if not bpy.app.timers.is_registered(procesar):
+            bpy.app.timers.register(procesar, persistent=True)
         return {"FINISHED"}
 
 
 class N3D_OT_url(bpy.types.Operator):
     bl_idname = "nova3d.url_claude"
-    bl_label = "Copiar URL para Claude"
+    bl_label = "Copiar URL"
+    solo_clave: bpy.props.BoolProperty()
 
     def execute(self, context):
+        clave = leer_clave()
         context.window_manager.clipboard = (
-            SERVIDOR + "/mcp/" + context.window_manager.n3d_clave.strip())
-        self.report({"INFO"}, "Copiada. No la compartas")
+            clave if self.solo_clave else SERVIDOR + "/mcp/" + clave)
+        self.report({"INFO"}, "Copiado. No lo compartas")
+        return {"FINISHED"}
+
+
+class N3D_OT_nueva(bpy.types.Operator):
+    bl_idname = "nova3d.nueva_clave"
+    bl_label = "Generar otra URL y clave"
+
+    def execute(self, context):
+        desconectar()
+        leer_clave(nueva=True)
+        self.report({"INFO"}, "Lista. Conecta y actualiza la URL en tu IA")
         return {"FINISHED"}
 
 
@@ -110,17 +152,27 @@ class N3D_OT_mcp(bpy.types.Operator):
     bl_label = "MCP Panel"
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_popup(self, width=420)
+        return context.window_manager.invoke_popup(self, width=480)
 
     def execute(self, context):
         return {"FINISHED"}
 
     def draw(self, context):
         col = self.layout.column()
-        col.prop(context.window_manager, "n3d_clave")
+        clave = leer_clave()
+        col.label(text="URL:")
+        col.label(text=SERVIDOR + "/mcp/")
+        col.label(text=clave)
+        col.operator("nova3d.url_claude", text="Copiar URL").solo_clave = False
+        col.separator()
+        col.label(text="Clave: " + clave)
+        col.operator("nova3d.url_claude", text="Copiar clave").solo_clave = True
+        col.operator("nova3d.nueva_clave")
+        col.separator()
+        col.prop(context.preferences.system, "use_online_access", text="Permitir internet")
         col.operator("nova3d.conectar", depress=estado["parar"] is not None)
         col.label(text=estado["texto"][:60])
-        col.operator("nova3d.url_claude")
+        col.label(text="Privado: no compartas capturas de esto")
 
 
 def boton(self, context):
@@ -128,9 +180,7 @@ def boton(self, context):
         self.layout.operator("nova3d.mcp", icon="PLUGIN")
 
 
-bpy.types.WindowManager.n3d_clave = bpy.props.StringProperty(
-    name="Clave", subtype="PASSWORD")
-for clase in (N3D_OT_conectar, N3D_OT_url, N3D_OT_mcp):
+for clase in (N3D_OT_conectar, N3D_OT_url, N3D_OT_nueva, N3D_OT_mcp):
     bpy.utils.register_class(clase)
 bpy.types.TOPBAR_HT_upper_bar.append(boton)
 
