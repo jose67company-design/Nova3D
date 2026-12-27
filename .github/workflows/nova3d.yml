@@ -37,6 +37,8 @@ jobs:
           echo "CARPETA: $S"; ls "$S"; find app/assets -maxdepth 3 | head -30
           grep -q "nova3d.volar" "$S/nova3d_conectar.py" || { echo "SUBISTE EL ARCHIVO VIEJO nova3d_conectar.py"; exit 1; }
           sed -i -E "s/versionCode: .*/versionCode: $((1000000 + GITHUB_RUN_NUMBER))/; s/versionName: .*/versionName: 5.3.0-nova$GITHUB_RUN_NUMBER/" app/apktool.yml
+          sed -i '/renameManifestPackage/d; s/^packageInfo:.*/packageInfo:\n  renameManifestPackage: com.nova3d.app/' app/apktool.yml
+          grep -q "com.nova3d.app" app/apktool.yml || { cat app/apktool.yml; exit 1; }
           java -jar apktool_2.11.1.jar b app -o sin_firma.apk
       - name: Firmar
         env:
